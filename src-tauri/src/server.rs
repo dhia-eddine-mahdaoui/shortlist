@@ -284,28 +284,34 @@ kind 'build' = the job wants a tool/product built (suggest a small demo the user
 (e.g. schools, fintech), 'experience' = has done this before, 'skill' = a matching skill to lead with. text = what the job asks (short), \
 action = what the user should do or highlight. gaps = short missing requirements. Keep every field short; do not repeat the job text back.";
 
+fn hints(read_only: bool, destructive: bool, idempotent: bool, open_world: bool) -> Value {
+    json!({ "readOnlyHint": read_only, "destructiveHint": destructive,
+            "idempotentHint": idempotent, "openWorldHint": open_world })
+}
+
 fn tools() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
+    let read = hints(true, false, true, false);
     json!([
         { "name": "get_profile", "description": "User profile summary, preferences, document paths, saved searches, counts.",
-          "inputSchema": { "type": "object", "properties": {} } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {} } },
         { "name": "save_profile", "description": "Save your condensed profile of the user (<=1500 chars) and optional searches.",
-          "inputSchema": { "type": "object", "required": ["summary"], "properties": {
+          "annotations": hints(false, true, true, false), "inputSchema": { "type": "object", "required": ["summary"], "properties": {
               "summary": s("Dense profile summary"),
               "searches": { "type": "array", "items": { "type": "object", "required": ["keywords"], "properties": {
                   "name": s("Short label"), "keywords": s("LinkedIn keywords"), "location": s("City/country, optional"), "remote": { "type": "boolean" } } } } } } },
         { "name": "scan", "description": "Collect jobs from LinkedIn in the user's Chrome. Waits up to ~45 s.",
-          "inputSchema": { "type": "object", "properties": {
+          "annotations": hints(false, false, false, true), "inputSchema": { "type": "object", "properties": {
               "mode": { "type": "string", "enum": ["recommended", "search"] },
               "keywords": s("For mode=search"), "location": s("For mode=search"),
               "remote": { "type": "boolean" }, "days": { "type": "integer", "description": "Posted within N days" },
               "limit": { "type": "integer", "description": "Max new jobs (default from settings)" } } } },
         { "name": "scan_status", "description": "Progress of the running scan; waits up to 45 s for it to finish.",
-          "inputSchema": { "type": "object", "properties": {} } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {} } },
         { "name": "next_jobs", "description": "Unscored jobs, trimmed to what matters for judging fit.",
-          "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "description": "Default 6, max 15" } } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "description": "Default 6, max 15" } } } },
         { "name": "save_scores", "description": "Save fit scores and strong points for jobs.",
-          "inputSchema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": {
+          "annotations": hints(false, false, true, false), "inputSchema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": {
               "type": "object", "required": ["id", "score"], "properties": {
                   "id": s("Job id"), "score": { "type": "integer" }, "fit": s("One line: why it fits or not"),
                   "strengths": { "type": "array", "items": { "type": "object", "properties": {
@@ -313,13 +319,13 @@ fn tools() -> Value {
                       "text": s("What the job asks"), "action": s("What the user should do/highlight") } } },
                   "gaps": { "type": "array", "items": { "type": "string" } } } } } } } },
         { "name": "list_jobs", "description": "One line per job, best first.",
-          "inputSchema": { "type": "object", "properties": {
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {
               "status": s("new|saved|applying|applied|interview|offer|rejected|archived|active"),
               "min_score": { "type": "integer" }, "query": s("Text filter"), "limit": { "type": "integer" } } } },
         { "name": "get_job", "description": "Everything about one job, including the full description and notes.",
-          "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": s("Job id") } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": s("Job id") } } },
         { "name": "update_job", "description": "Change a job's status, star it, or add a note.",
-          "inputSchema": { "type": "object", "required": ["id"], "properties": {
+          "annotations": hints(false, false, false, false), "inputSchema": { "type": "object", "required": ["id"], "properties": {
               "id": s("Job id"), "status": s("new|saved|applying|applied|interview|offer|rejected|archived"),
               "starred": { "type": "boolean" }, "note": s("Appended to the job's notes") } } }
     ])
