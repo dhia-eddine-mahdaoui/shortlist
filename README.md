@@ -20,6 +20,8 @@ It downloads the app (Apple silicon and Intel, macOS 11 or later), puts it in Ap
 
 **Without Terminal:** download `Shortlist-macos.dmg` from the [latest release](https://github.com/dhia-eddine-mahdaoui/shortlist/releases/latest) and drag Shortlist to Applications. The app isn't notarized by Apple, so the first launch is blocked: open **System Settings → Privacy & Security** and click **Open Anyway** (on macOS 14 or earlier, right-click the app → **Open**). Then follow the app's **Settings** page.
 
+**With Homebrew:** `brew install --cask dhia-eddine-mahdaoui/tap/shortlist`, then follow the app's **Settings** page.
+
 **From source:** in a clone of this repository, `bash install.sh --build`. It installs Rust if needed (and Node.js through Homebrew), asks for Apple's command line tools if they're missing, then builds and installs the same way.
 
 Closing the window leaves Shortlist running in the Dock, so your assistant can still reach it. Quit with ⌘Q.
@@ -27,6 +29,13 @@ Closing the window leaves Shortlist running in the Dock, so your assistant can s
 ## Install on Windows
 
 Download `Shortlist_x.y.z_x64-setup.exe` from the [latest release](https://github.com/dhia-eddine-mahdaoui/shortlist/releases/latest) and run it (it isn't code-signed yet: on the SmartScreen warning click **More info** → **Run anyway**). Then connect your assistant from the app's **Settings** page.
+
+With [Scoop](https://scoop.sh):
+
+```powershell
+scoop bucket add dhia https://github.com/dhia-eddine-mahdaoui/scoop-bucket
+scoop install dhia/shortlist
+```
 
 Or build from source:
 
