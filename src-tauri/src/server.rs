@@ -360,28 +360,34 @@ fn job_schema(adding: bool) -> Value {
     json!({ "type": "object", "required": [if adding { "title" } else { "id" }], "properties": p })
 }
 
+fn hints(read_only: bool, destructive: bool, idempotent: bool, open_world: bool) -> Value {
+    json!({ "readOnlyHint": read_only, "destructiveHint": destructive,
+            "idempotentHint": idempotent, "openWorldHint": open_world })
+}
+
 fn tools() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
+    let read = hints(true, false, true, false);
     json!([
         { "name": "get_profile", "description": "User profile summary, preferences, document paths, saved searches, counts.",
-          "inputSchema": { "type": "object", "properties": {} } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {} } },
         { "name": "save_profile", "description": "Save your condensed profile of the user (<=1500 chars) and optional searches.",
-          "inputSchema": { "type": "object", "required": ["summary"], "properties": {
+          "annotations": hints(false, true, true, false), "inputSchema": { "type": "object", "required": ["summary"], "properties": {
               "summary": s("Dense profile summary"),
               "searches": { "type": "array", "items": { "type": "object", "required": ["keywords"], "properties": {
                   "name": s("Short label"), "keywords": s("LinkedIn keywords"), "location": s("City/country, optional"), "remote": { "type": "boolean" } } } } } } },
         { "name": "scan", "description": "Collect jobs from LinkedIn in the user's Chrome. Waits up to ~45 s.",
-          "inputSchema": { "type": "object", "properties": {
+          "annotations": hints(false, false, false, true), "inputSchema": { "type": "object", "properties": {
               "mode": { "type": "string", "enum": ["recommended", "search"] },
               "keywords": s("For mode=search"), "location": s("For mode=search"),
               "remote": { "type": "boolean" }, "days": { "type": "integer", "description": "Posted within N days" },
               "limit": { "type": "integer", "description": "Max new jobs (default from settings)" } } } },
         { "name": "scan_status", "description": "Progress of the running scan; waits up to 45 s for it to finish.",
-          "inputSchema": { "type": "object", "properties": {} } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {} } },
         { "name": "next_jobs", "description": "Unscored jobs, trimmed to what matters for judging fit.",
-          "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "description": "Default 6, max 15" } } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": { "limit": { "type": "integer", "description": "Default 6, max 15" } } } },
         { "name": "save_scores", "description": "Save fit scores and strong points for jobs.",
-          "inputSchema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": {
+          "annotations": hints(false, false, true, false), "inputSchema": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": {
               "type": "object", "required": ["id", "score"], "properties": {
                   "id": s("Job id"), "score": { "type": "integer" }, "fit": s("One line: why it fits or not"),
                   "strengths": { "type": "array", "items": { "type": "object", "properties": {
@@ -389,20 +395,20 @@ fn tools() -> Value {
                       "text": s("What the job asks"), "action": s("What the user should do/highlight") } } },
                   "gaps": { "type": "array", "items": { "type": "string" } } } } } } } },
         { "name": "list_jobs", "description": "One line per job, best first.",
-          "inputSchema": { "type": "object", "properties": {
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": {
               "status": s("new|saved|applying|applied|interview|offer|rejected|archived|active|all"),
               "min_score": { "type": "integer" }, "query": s("Words that must all appear"), "tag": s("Only this tag"),
               "sort": { "type": "string", "enum": ["score", "newest", "applied"] }, "limit": { "type": "integer" } } } },
         { "name": "find_job", "description": "Check a link or company before adding or applying: is it saved, and did the user apply there already?",
-          "inputSchema": { "type": "object", "properties": { "url": s("Job link"), "company": s("Company name") } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": { "url": s("Job link"), "company": s("Company name") } } },
         { "name": "follow_ups", "description": "Applications to follow up, with contacts: overdue and due within N days.",
-          "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "description": "Default 7" } } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "description": "Default 7" } } } },
         { "name": "add_jobs", "description": "Add jobs from any site, or refresh saved ones (matched by link). Warns about earlier applications at the same company.",
-          "inputSchema": { "type": "object", "required": ["jobs"], "properties": { "source": s("Where you found them, e.g. 'Welcome to the Jungle'"), "jobs": { "type": "array", "items": job_schema(true) } } } },
+          "annotations": hints(false, false, false, false), "inputSchema": { "type": "object", "required": ["jobs"], "properties": { "source": s("Where you found them, e.g. 'Welcome to the Jungle'"), "jobs": { "type": "array", "items": job_schema(true) } } } },
         { "name": "get_job", "description": "Everything about one job, including the full description and notes.",
-          "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": s("Job id") } } },
+          "annotations": read.clone(), "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": s("Job id") } } },
         { "name": "update_job", "description": "Change a job: status, dates, contact, tags, history, notes. Only what you pass changes; an empty string clears a date or contact.",
-          "inputSchema": job_schema(false) }
+          "annotations": hints(false, false, false, false), "inputSchema": job_schema(false) }
     ])
 }
 
