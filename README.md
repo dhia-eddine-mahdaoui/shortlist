@@ -1,6 +1,6 @@
 # Shortlist
 
-A small macOS and Windows app that keeps your job search in one place. A Chrome extension reads LinkedIn in your own signed-in Chrome; your AI assistant (Claude Code, Codex, anything that speaks MCP) scores each job against your CV and notes, and points out what will make you stand out: a tool the job wants built, a domain they care about, experience to lead with.
+A macOS and Windows app that keeps your whole job search in one place, whatever site a job comes from. Save jobs from any page with a Chrome button, track what you sent and when to follow up, and see where answers come from. Your AI assistant (Claude Code, Codex, anything that speaks MCP) can add jobs, score them against your CV and notes, and tell you what will make you stand out.
 
 No API keys, no LinkedIn login inside the app, no AI backend. The assistant you already use does the thinking through MCP.
 
@@ -44,11 +44,22 @@ The **Settings** page in the app has the same steps, plus buttons that register 
 
 ## Use it
 
-1. **Profile** → *Add files*: CVs, Markdown notes about you, a portfolio, anything. Write what you want in *What you're looking for*.
-2. Ask your assistant: *“Use Shortlist: refresh my profile if needed, scan LinkedIn, and score the new jobs.”*
-3. Work the list in **Jobs**: filter by match, salary, workplace, status, source. Move jobs along in **Pipeline**. **Ideas** collects the things to build and domains employers keep asking for.
+1. **Save jobs.** On any job page, click the Shortlist button in Chrome: it reads the title, company, place, salary, closing date and description, and tells you if you already have that job. You can also add one by hand, import a CSV, scan LinkedIn, or let your assistant add what it finds.
+2. **Score them.** Fill in **Profile** (CVs, notes, what you're looking for), then ask your assistant: *“Use Shortlist to score my new jobs.”*
+3. **Apply.** Click *I applied* in Chrome or in the app. Shortlist notes the date, plans a follow-up, and warns you when you've already applied at that company.
+4. **Follow up.** **Today** shows who to write to. *Write* prepares a short message in English or French and opens it in Gmail; you send it.
+5. **Learn.** **Insights** shows how many answers you get by country, site and way of applying.
 
-You can also scan from the app (*Scan LinkedIn* → your LinkedIn preferences, a saved search, or a new one) and ask the assistant to score later.
+Keyboard: `Ctrl+1`–`6` change page, `/` searches, `↑` `↓` move through jobs.
+
+## Your data
+
+Everything is one file on your computer: `%APPDATA%\Shortlist\data.json` on Windows, `~/Library/Application Support/Shortlist/data.json` on macOS.
+
+- **Copies:** one every hour you use the app, and one before every update, before restoring, and before anything is removed for good. Shortlist keeps recent, daily and monthly ones. **Settings** can restore any of them, and can also copy them to a second folder.
+- **Safe saving:** a new file is written and read back before it replaces the old one. If the data can't be read, Shortlist recovers the newest good copy and keeps the damaged file, or stops. It never starts over with an empty list.
+- **Trash:** deleted jobs stay there until you empty it.
+- **Fields Shortlist doesn't know** are kept as they are.
 
 ## How it stays light on tokens
 
@@ -67,14 +78,19 @@ Server: `http://127.0.0.1:12731/mcp` (runs while the app is open; `curl http://1
 | `scan` / `scan_status` | Collect jobs: `recommended` (your LinkedIn job preferences) or `search` (keywords, location, remote) |
 | `next_jobs` | Unscored jobs, trimmed |
 | `save_scores` | Score 0–100, one-line fit, strong points (`build` / `domain` / `experience` / `skill`) with an action each, gaps |
-| `list_jobs` / `get_job` | Browse what's saved |
-| `update_job` | Status, star, notes |
+| `add_jobs` | Save jobs from any site; warns about earlier applications at the same company |
+| `find_job` | Is this link saved? Did I apply at this company? |
+| `list_jobs` / `get_job` | Browse what's saved, by status, score, tag or words |
+| `follow_ups` | Who to write to, overdue first, with contacts |
+| `update_job` | Status, dates, contact, tags, CV sent, history, notes |
 
-## How scanning works
+## How the LinkedIn scan works
 
 The app queues a scan; the extension picks it up, opens LinkedIn in a background tab, collects job ids from the list (your recommended jobs, or a search), then reads each job's public page for the full description. About one job per second, at most 100 per scan, and it stops if LinkedIn asks it to slow down. It never clicks Apply, Connect, or anything else. Jobs already saved in full are skipped.
 
-Data lives in `%APPDATA%\Shortlist\data.json` on Windows and `~/Library/Application Support/Shortlist/data.json` on macOS. Only one copy of the app can use it: starting Shortlist again brings the open window forward. To run a development copy next to the installed one, give it its own data and port with `SHORTLIST_DATA_DIR` and `SHORTLIST_PORT`.
+On other sites the extension reads only the page you're on, and only when you open its popup.
+
+Only one copy of the app can use the data: starting Shortlist again brings the open window forward. To run a development copy next to the installed one, give it its own data and port with `SHORTLIST_DATA_DIR` and `SHORTLIST_PORT`.
 
 ## Develop
 
@@ -83,7 +99,7 @@ npm install
 npx tauri dev
 ```
 
-The UI is plain HTML/CSS/JS in `ui/` (no build step); opening it without Tauri uses sample data. The Rust side is in `src-tauri/src/`: `server.rs` (MCP + extension bridge), `store.rs` (data), `digest.rs` (salary parsing, job briefs), `tools.rs` (finding `claude` on macOS).
+`npm test` runs the Rust tests. The UI is plain HTML/CSS/JS in `ui/` (no build step); served on its own (`python -m http.server -d ui`) it uses sample data. The Rust side is in `src-tauri/src/`: `server.rs` (MCP + extension bridge), `store.rs` (jobs and saving), `vault.rs` (reading, writing and backing up the file), `digest.rs` (salary parsing, job briefs), `tools.rs` (finding `claude` on macOS).
 
 **Release the Windows app:** build it with `npm run desktop`, not `npx tauri build`, which would leave your user name and folder paths inside the app.
 

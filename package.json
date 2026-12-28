@@ -1,11 +1,12 @@
 {
   "name": "shortlist",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "desktop": "node scripts/build.mjs"
+    "desktop": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.9.0"

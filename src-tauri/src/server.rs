@@ -3,7 +3,8 @@
 //!   /ext/*    The Chrome extension: picks up scan tasks and sends back the jobs it read.
 
 use crate::digest;
-use crate::store::{self, Strength, STATUSES};
+use crate::store::{self, Strength};
+use crate::vault;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -151,19 +152,29 @@ fn serve(mut stream: TcpStream) {
             respond(&mut stream, "200 OK", &b.to_string())
         }
         ("POST", "/show") => {
-            crate::show_window(&store::s().app);
+            if let Some(app) = &store::s().app {
+                crate::show_window(app);
+            }
             respond(&mut stream, "200 OK", "{}")
         }
         ("GET", "/ext/status") => {
-            let b = json!({ "app": "Shortlist", "scan": store::scan_json() });
+            // The extension reloads itself when the app has put a newer copy in its folder.
+            let b = json!({ "app": "Shortlist", "scan": store::scan_json(), "version": env!("CARGO_PKG_VERSION") });
             respond(&mut stream, "200 OK", &b.to_string())
         }
         ("GET", "/ext/next") => respond(&mut stream, "200 OK", &ext_next().to_string()),
         ("POST", "/ext/event") => respond(&mut stream, "200 OK", &ext_event(&parsed).to_string()),
         ("POST", "/ext/add") => {
             let jobs = parsed.get("jobs").and_then(|v| v.as_array()).cloned().unwrap_or_default();
-            let (added, _) = store::merge_jobs(&jobs, "Added from Chrome");
-            respond(&mut stream, "200 OK", &json!({ "added": added, "ok": true }).to_string())
+            let applied = parsed.get("applied").and_then(|v| v.as_bool()) == Some(true);
+            respond(&mut stream, "200 OK", &ext_add(&jobs, applied).to_string())
+        }
+        ("POST", "/ext/check") => {
+            let key = store::url_key(parsed.get("url").and_then(|v| v.as_str()).unwrap_or(""));
+            let d = store::data();
+            let j = d.jobs.iter().find(|j| !j.url.is_empty() && store::url_key(&j.url) == key);
+            let b = j.map_or(json!({}), |j| json!({ "id": j.id, "title": j.title, "status": j.status, "applied": if j.applied_at > 0 { vault::date(j.applied_at) } else { String::new() } }));
+            respond(&mut stream, "200 OK", &b.to_string())
         }
         ("POST", "/mcp") | ("POST", "/") => {
             if parsed.is_null() {
@@ -228,6 +239,43 @@ fn ext_next() -> Value {
     }
 }
 
+/// A job the user saved from the page they were looking at.
+fn ext_add(jobs: &[Value], applied: bool) -> Value {
+    let mut d = store::data();
+    let mut added = 0;
+    let mut similar = Vec::new();
+    let mut follow_up = String::new();
+    for v in jobs {
+        // Pages only describe a job; status, notes and the like stay the user's.
+        const PAGE: &[&str] = &["url", "title", "company", "company_url", "logo", "location", "workplace", "salary", "posted", "applicants", "seniority", "employment", "description", "details", "deadline"];
+        let mut page: serde_json::Map<String, Value> = v.as_object().map(|m| m.iter().filter(|(k, _)| PAGE.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        if !page.get("deadline").and_then(|x| x.as_str()).is_some_and(|x| vault::valid_date(x, false)) {
+            page.remove("deadline");
+        }
+        match store::add_job(&mut d, &Value::Object(page), "Added from Chrome") {
+            Ok(a) => {
+                added += u32::from(a.is_new);
+                similar = a.similar;
+                let days = u64::from(d.settings.follow_days);
+                if let Some(j) = d.jobs.iter_mut().find(|j| j.id == a.id).filter(|j| applied && matches!(j.status.as_str(), "new" | "saved" | "applying")) {
+                    if j.follow_up.is_empty() {
+                        j.follow_up = vault::date(store::now() + days * 86400);
+                    }
+                    follow_up = j.follow_up.clone();
+                    if let Err(e) = store::patch(j, &json!({ "status": "applied" })) {
+                        return json!({ "ok": false, "error": e });
+                    }
+                }
+            }
+            Err(e) => return json!({ "ok": false, "error": e }),
+        }
+    }
+    match store::save(&d) {
+        Ok(()) => json!({ "ok": true, "added": added, "similar": similar, "follow_up": follow_up }),
+        Err(e) => json!({ "ok": false, "error": e }),
+    }
+}
+
 fn ext_event(ev: &Value) -> Value {
     let id = ev.get("scan").and_then(|v| v.as_u64()).unwrap_or(0);
     let kind = ev.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -275,14 +323,42 @@ fn ext_event(ev: &Value) -> Value {
 
 /* ------------------------------------------------------------------ MCP */
 
-const INSTRUCTIONS: &str = "Shortlist is the user's job-search CRM; jobs come from their LinkedIn via a Chrome extension. \
-Workflow: 1) get_profile. If the summary is missing or stale, read the listed documents with your own file tools and call save_profile \
+const INSTRUCTIONS: &str = "Shortlist is the user's job-search CRM. Jobs come from any site: LinkedIn scans in the user's Chrome, pages the user saves, \
+and jobs you add with add_jobs. \
+Finding: 1) get_profile. If the summary is missing or stale, read the listed documents with your own file tools and call save_profile \
 with a dense summary (skills, stack, domains, notable projects, seniority, what they want) plus 3-6 searches. \
-2) scan: mode 'recommended' uses the user's own LinkedIn job preferences; mode 'search' runs keywords. If it says still running, call scan_status. \
+2) scan (LinkedIn): mode 'recommended' uses the user's own job preferences; mode 'search' runs keywords. If it says still running, call scan_status. \
+Jobs you found elsewhere: add_jobs, with the description if you have it. \
 3) Repeat next_jobs -> save_scores until nothing is left. Score 0-100 for real fit and odds. Strengths are the hooks that raise the user's odds: \
 kind 'build' = the job wants a tool/product built (suggest a small demo the user could build first), 'domain' = sector experience wanted \
 (e.g. schools, fintech), 'experience' = has done this before, 'skill' = a matching skill to lead with. text = what the job asks (short), \
-action = what the user should do or highlight. gaps = short missing requirements. Keep every field short; do not repeat the job text back.";
+action = what the user should do or highlight. gaps = short missing requirements. Keep every field short; do not repeat the job text back. \
+Applying: before applying, call find_job with the link and company; it shows earlier applications there. Afterwards call update_job (or add_jobs) with \
+status applied, channel, contact_email, cv and follow_up. follow_ups lists who to write to; once the user has sent one, call update_job with \
+event {kind: followup} and a new follow_up date or an empty one. Never edit data.json yourself.";
+
+fn job_schema(adding: bool) -> Value {
+    let s = |d: &str| json!({ "type": "string", "description": d });
+    let mut p = json!({
+        "status": s("new|saved|applying|applied|interview|offer|rejected|archived"),
+        "starred": { "type": "boolean" }, "note": s("Added to the notes"), "applied_at": s("2027-01-07"),
+        "follow_up": s("2027-01-07"), "interview_at": s("2027-01-07T14:30"), "deadline": s("2027-01-07"),
+        "channel": s("email|form|linkedin|referral"), "contact_name": s("Person"), "contact_email": s("Address"), "contact_link": s("Profile link"),
+        "cv": s("Full path of the CV sent"), "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces the tags" },
+        "event": { "type": "object", "required": ["kind"], "description": "Added to the history", "properties": {
+            "kind": { "type": "string", "enum": ["followup", "email", "call", "interview", "note"] }, "text": s("What happened") } }
+    });
+    let more = if adding {
+        json!({ "title": s("Job title"), "company": s("Company"), "url": s("Link to the advert"), "location": s("City, country"), "workplace": s("Remote|Hybrid|On-site"),
+                "salary": s("As written"), "employment": s("e.g. Full-time"), "posted": s("When it was posted"), "description": s("The advert's text; '## ' headings, '- ' lists") })
+    } else {
+        json!({ "id": s("Job id") })
+    };
+    for (k, v) in more.as_object().unwrap() {
+        p[k] = v.clone();
+    }
+    json!({ "type": "object", "required": [if adding { "title" } else { "id" }], "properties": p })
+}
 
 fn tools() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
@@ -314,14 +390,19 @@ fn tools() -> Value {
                   "gaps": { "type": "array", "items": { "type": "string" } } } } } } } },
         { "name": "list_jobs", "description": "One line per job, best first.",
           "inputSchema": { "type": "object", "properties": {
-              "status": s("new|saved|applying|applied|interview|offer|rejected|archived|active"),
-              "min_score": { "type": "integer" }, "query": s("Text filter"), "limit": { "type": "integer" } } } },
+              "status": s("new|saved|applying|applied|interview|offer|rejected|archived|active|all"),
+              "min_score": { "type": "integer" }, "query": s("Words that must all appear"), "tag": s("Only this tag"),
+              "sort": { "type": "string", "enum": ["score", "newest", "applied"] }, "limit": { "type": "integer" } } } },
+        { "name": "find_job", "description": "Check a link or company before adding or applying: is it saved, and did the user apply there already?",
+          "inputSchema": { "type": "object", "properties": { "url": s("Job link"), "company": s("Company name") } } },
+        { "name": "follow_ups", "description": "Applications to follow up, with contacts: overdue and due within N days.",
+          "inputSchema": { "type": "object", "properties": { "days": { "type": "integer", "description": "Default 7" } } } },
+        { "name": "add_jobs", "description": "Add jobs from any site, or refresh saved ones (matched by link). Warns about earlier applications at the same company.",
+          "inputSchema": { "type": "object", "required": ["jobs"], "properties": { "source": s("Where you found them, e.g. 'Welcome to the Jungle'"), "jobs": { "type": "array", "items": job_schema(true) } } } },
         { "name": "get_job", "description": "Everything about one job, including the full description and notes.",
           "inputSchema": { "type": "object", "required": ["id"], "properties": { "id": s("Job id") } } },
-        { "name": "update_job", "description": "Change a job's status, star it, or add a note.",
-          "inputSchema": { "type": "object", "required": ["id"], "properties": {
-              "id": s("Job id"), "status": s("new|saved|applying|applied|interview|offer|rejected|archived"),
-              "starred": { "type": "boolean" }, "note": s("Appended to the job's notes") } } }
+        { "name": "update_job", "description": "Change a job: status, dates, contact, tags, history, notes. Only what you pass changes; an empty string clears a date or contact.",
+          "inputSchema": job_schema(false) }
     ])
 }
 
@@ -364,6 +445,17 @@ fn one_line(s: &str) -> String {
 fn short(s: &str, n: usize) -> String {
     let s = one_line(s);
     if s.chars().count() <= n { s } else { format!("{}…", s.chars().take(n).collect::<String>()) }
+}
+
+/// Assistants add to the notes; replacing them, or clearing scores, is left to the user.
+fn from_assistant(a: &Value) -> Value {
+    let mut v = a.clone();
+    if let Some(m) = v.as_object_mut() {
+        m.remove("notes");
+        m.remove("clearScore");
+        m.remove("remove_event");
+    }
+    v
 }
 
 fn unscored_count(d: &store::Data) -> usize {
@@ -436,11 +528,12 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
                         location: arg_str(s, "location"),
                         remote: s.get("remote").and_then(|v| v.as_bool()).unwrap_or(false),
                         days: 14,
+                        ..Default::default()
                     });
                     added += 1;
                 }
             }
-            store::save(&d);
+            store::save(&d)?;
             Ok(format!("Profile saved. {added} searches added ({} total).", d.searches.len()))
         }
         "scan" => {
@@ -513,7 +606,7 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
                 saved += 1;
             }
             let left = unscored_count(&d);
-            store::save(&d);
+            store::save(&d)?;
             let mut msg = format!("Saved {saved}. {left} unscored left.");
             if !missing.is_empty() {
                 msg += &format!(" Unknown ids: {}.", missing.join(", "));
@@ -524,6 +617,7 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
             let status = arg_str(a, "status");
             let min = a.get("min_score").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
             let q = arg_str(a, "query").to_lowercase();
+            let tag = arg_str(a, "tag").trim_start_matches('#').to_string();
             let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(20).clamp(1, 100) as usize;
             let d = store::data();
             let mut list: Vec<&store::Job> = d
@@ -531,12 +625,21 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
                 .iter()
                 .filter(|j| match status.as_str() {
                     "" | "active" => !matches!(j.status.as_str(), "archived" | "rejected"),
+                    "all" => true,
                     s => j.status == s,
                 })
                 .filter(|j| j.score.unwrap_or(0) >= min)
-                .filter(|j| q.is_empty() || format!("{} {} {} {}", j.title, j.company, j.location, j.notes).to_lowercase().contains(&q))
+                .filter(|j| tag.is_empty() || j.tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)))
+                .filter(|j| {
+                    let hay = format!("{} {} {} {} {}", j.title, j.company, j.location, j.notes, j.tags.join(" ")).to_lowercase();
+                    q.split_whitespace().all(|w| hay.contains(w))
+                })
                 .collect();
-            list.sort_by(|a, b| b.score.unwrap_or(0).cmp(&a.score.unwrap_or(0)).then(b.found_at.cmp(&a.found_at)));
+            match arg_str(a, "sort").as_str() {
+                "newest" => list.sort_by(|a, b| b.found_at.cmp(&a.found_at)),
+                "applied" => list.sort_by(|a, b| b.applied_at.cmp(&a.applied_at)),
+                _ => list.sort_by(|a, b| b.score.unwrap_or(0).cmp(&a.score.unwrap_or(0)).then(b.found_at.cmp(&a.found_at))),
+            }
             if list.is_empty() {
                 return Ok("No jobs match.".into());
             }
@@ -566,6 +669,20 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
                     out += &format!("- gap: {g}\n");
                 }
             }
+            for (label, v) in [("Applied", if j.applied_at > 0 { vault::date(j.applied_at) } else { String::new() }), ("Follow up", j.follow_up.clone()), ("Interview", j.interview_at.clone()),
+                               ("Deadline", j.deadline.clone()), ("Applied by", j.channel.clone()), ("Contact", format!("{} {} {}", j.contact_name, j.contact_email, j.contact_link)),
+                               ("CV", j.cv.clone()), ("Tags", j.tags.join(", "))] {
+                if !v.trim().is_empty() {
+                    out += &format!("{label}: {}\n", one_line(&v));
+                }
+            }
+            for e in &j.events {
+                out += &format!("{} {}: {}\n", vault::date(e.at), e.kind, one_line(&e.text));
+            }
+            let same = store::similar(&d, &j.id, &j.title, &j.company);
+            if !same.is_empty() {
+                out += &format!("Same company: {}\n", same.join("; "));
+            }
             if !j.notes.trim().is_empty() {
                 out += &format!("Notes:\n{}\n", j.notes.trim());
             }
@@ -576,27 +693,75 @@ fn call(name: &str, a: &Value) -> Result<String, String> {
             let id = arg_str(a, "id");
             let mut d = store::data();
             let j = d.jobs.iter_mut().find(|j| j.id == id).ok_or("No job with that id.")?;
-            let status = arg_str(a, "status");
-            if !status.is_empty() {
-                if !STATUSES.contains(&status.as_str()) {
-                    return Err(format!("status must be one of {}", STATUSES.join(", ")));
+            store::patch(j, &from_assistant(a))?;
+            let mut msg = format!("Updated: {} is {}", j.title, j.status);
+            if !j.follow_up.is_empty() {
+                msg += &format!(", follow up on {}", j.follow_up);
+            }
+            store::save(&d)?;
+            Ok(msg + ".")
+        }
+        "add_jobs" => {
+            let list = a.get("jobs").and_then(|v| v.as_array()).ok_or("jobs must be an array")?;
+            let source = arg_str(a, "source");
+            let source = if source.is_empty() { "Added by your assistant" } else { &source };
+            let mut d = store::data();
+            let mut out = String::new();
+            for v in list {
+                match store::add_job(&mut d, &from_assistant(v), source) {
+                    Ok(x) => {
+                        let j = d.jobs.iter().find(|j| j.id == x.id).ok_or("job vanished")?;
+                        out += &format!("{} {}\n", if x.is_new { "Added" } else { "Already saved, refreshed:" }, store::describe(j));
+                        for s in x.similar.iter().take(4) {
+                            out += &format!("  careful, same company: {s}\n");
+                        }
+                    }
+                    Err(e) => out += &format!("Not added ({}): {e}\n", short(&arg_str(v, "title"), 60)),
                 }
-                j.status = status;
             }
-            if let Some(b) = a.get("starred").and_then(|v| v.as_bool()) {
-                j.starred = b;
+            store::save(&d)?;
+            Ok(out)
+        }
+        "find_job" => {
+            let (url, company) = (arg_str(a, "url"), arg_str(a, "company"));
+            if url.is_empty() && company.is_empty() {
+                return Err("Give a url or a company.".into());
             }
-            let note = arg_str(a, "note");
-            if !note.is_empty() {
-                if !j.notes.trim().is_empty() {
-                    j.notes.push('\n');
+            let d = store::data();
+            let key = store::url_key(&url);
+            let mut out = String::new();
+            if let Some(j) = d.jobs.iter().find(|j| !key.is_empty() && store::url_key(&j.url) == key) {
+                out += &format!("This advert is saved: {}\n", store::describe(j));
+            } else if !url.is_empty() {
+                out += "This link isn't saved.\n";
+            }
+            if !company.is_empty() {
+                let low = company.to_lowercase();
+                let same: Vec<_> = d.jobs.iter().filter(|j| j.company.to_lowercase().contains(&low)).collect();
+                out += &if same.is_empty() { format!("No jobs at {company}.") } else { format!("At {company}:\n") };
+                for j in same.iter().take(15) {
+                    out += &format!("- {}\n", store::describe(j));
                 }
-                j.notes.push_str(&note);
             }
-            j.updated_at = store::now();
-            let msg = format!("Updated: {} is {}.", j.title, j.status);
-            store::save(&d);
-            Ok(msg)
+            Ok(out)
+        }
+        "follow_ups" => {
+            let days = a.get("days").and_then(|v| v.as_u64()).unwrap_or(7).min(365);
+            let (today, until) = (vault::date(store::now()), vault::date(store::now() + days * 86400));
+            let d = store::data();
+            let mut list: Vec<_> = d.jobs.iter().filter(|j| !j.follow_up.is_empty() && j.follow_up <= until && matches!(j.status.as_str(), "applied" | "interview")).collect();
+            if list.is_empty() {
+                return Ok(format!("Nothing to follow up until {until}."));
+            }
+            list.sort_by(|a, b| a.follow_up.cmp(&b.follow_up));
+            let mut out = format!("{} to follow up until {until}:\n", list.len());
+            for j in list.iter().take(60) {
+                let who = [&j.contact_name, &j.contact_email, &j.contact_link].into_iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(", ");
+                let sent = j.events.iter().filter(|e| e.kind == "followup").count();
+                out += &format!("{}{} · {} · contact: {}{}\n", j.follow_up, if j.follow_up < today { " OVERDUE" } else { "" }, store::describe(j),
+                                if who.is_empty() { "none yet" } else { &who }, if sent > 0 { format!(" · {sent} follow-ups sent") } else { String::new() });
+            }
+            Ok(out)
         }
         _ => Err(format!("Unknown tool {name}")),
     }

@@ -1,7 +1,8 @@
 // Connects Chrome to the Shortlist desktop app (127.0.0.1:12731).
 // The app hands out scan tasks; this opens LinkedIn in a background tab, reads the
-// job list and each job's public page, and sends the results back. Nothing else.
-importScripts('linkedin.js');
+// job list and each job's public page, and sends the results back. On any other site it
+// only reads the page you are on, and only when you open its popup.
+importScripts('linkedin.js', 'page.js');
 
 const APP = 'http://127.0.0.1:12731';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -31,6 +32,7 @@ async function poll() {
       try {
         const r = await fetch(APP + '/ext/next', { cache: 'no-store' });
         task = await r.json();
+        if (!connected) await useNewest();
         setConnected(true);
       } catch {
         setConnected(false);
@@ -156,30 +158,61 @@ async function runScan(task) {
   }
 }
 
-async function addCurrentJob() {
+const NOT_RUNNING = "Shortlist isn't running.";
+
+/** Reads the page in front of the user. Only runs when they open the Shortlist popup. */
+async function look() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (!tab || !/^https:\/\/www\.linkedin\.com\//.test(tab.url || '')) return { error: 'Open a LinkedIn job first.' };
-  const id = await inject(tab.id, slCurrentJobId);
-  if (!id) return { error: 'Open a LinkedIn job first.' };
-  const d = await inject(tab.id, slDetail, [id]);
-  if (d && d.rate) return { error: 'LinkedIn asked to slow down. Try again in a minute.' };
+  if (!tab || !/^https?:\/\//.test(tab.url || '')) return { error: 'Open a job page first.' };
+  let page;
   try {
-    const r = await post('/ext/add', { jobs: [d] });
-    return { ok: true, added: r.added, title: d.title };
+    if (/^https:\/\/www\.linkedin\.com\//.test(tab.url)) {
+      const id = await inject(tab.id, slCurrentJobId);
+      if (!id) return { error: 'Open a LinkedIn job first.' };
+      page = { linkedin: id, tab: tab.id, url: `https://www.linkedin.com/jobs/view/${id}/` };
+    } else {
+      page = await inject(tab.id, slPageJob);
+      if (!page) throw new Error();
+      page.url = page.job.url;
+    }
   } catch {
-    return { error: "Shortlist isn't running." };
+    return { error: "Chrome doesn't let extensions read this page." };
+  }
+  page.known = await post('/ext/check', { url: page.url }).catch(() => null);
+  return page;
+}
+
+async function add({ page, applied }) {
+  let job = page.job;
+  if (page.linkedin) {
+    job = await inject(page.tab, slDetail, [page.linkedin]);
+    if (job && job.rate) return { error: 'LinkedIn asked to slow down. Try again in a minute.' };
+    if (!job || !job.title) return { error: "LinkedIn didn't show this job. Try again in a minute." };
+    job.url = page.url;
+  }
+  try {
+    const r = await post('/ext/add', { jobs: [job], applied: !!applied });
+    return r.ok ? r : { error: r.error || "It wasn't saved. Try again." };
+  } catch {
+    return { error: NOT_RUNNING };
   }
 }
 
+/** The app writes the newest extension into its folder. Start again once to use it. */
+async function useNewest() {
+  const s = await fetch(APP + '/ext/status', { cache: 'no-store' }).then((r) => r.json()).catch(() => null);
+  if (!s || !s.version || s.version === chrome.runtime.getManifest().version) return;
+  const { tried } = await chrome.storage.local.get('tried');
+  if (tried === s.version) return;
+  await chrome.storage.local.set({ tried: s.version });
+  chrome.runtime.reload();
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
-  if (msg && msg.type === 'add') {
-    addCurrentJob().then(reply);
-    return true;
-  }
-  if (msg && msg.type === 'status') {
-    fetch(APP + '/ext/status', { cache: 'no-store' }).then((r) => r.json()).then(reply).catch(() => reply(null));
-    return true;
-  }
+  const run = { look, add: () => add(msg), status: () => fetch(APP + '/ext/status', { cache: 'no-store' }).then((r) => r.json()) }[msg && msg.type];
+  if (!run) return;
+  run().then(reply, () => reply(null));
+  return true;
 });
 
 chrome.runtime.onStartup.addListener(poll);
