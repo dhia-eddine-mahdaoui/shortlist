@@ -2,7 +2,7 @@
 import { $, $$, S, ago, api, attempt, badge, confirmBox, copy, esc, icon, plural, toast } from './lib.js';
 import { exportJobs, importFile } from './forms.js';
 
-const ASK = 'Use Shortlist to find jobs for me: read my profile, scan LinkedIn, then score everything new.';
+const ASK = 'Use Shortlist to find jobs for me: read my profile, scan LinkedIn, search other job sites and company pages, then score everything new.';
 const run = (params) => document.dispatchEvent(new CustomEvent('scan', { detail: params }));
 const redraw = () => document.dispatchEvent(new Event('redraw'));
 const wireCopy = (el) => $$('[data-copy]', el).forEach((b) => (b.onclick = () => copy(b.dataset.copy)));

@@ -325,10 +325,11 @@ fn ext_event(ev: &Value) -> Value {
 
 const INSTRUCTIONS: &str = "Shortlist is the user's job-search CRM. Jobs come from any site: LinkedIn scans in the user's Chrome, pages the user saves, \
 and jobs you add with add_jobs. \
-Finding: 1) get_profile. If the summary is missing or stale, read the listed documents with your own file tools and call save_profile \
+Finding: look everywhere, not only on LinkedIn. 1) get_profile. If the summary is missing or stale, read the listed documents with your own file tools and call save_profile \
 with a dense summary (skills, stack, domains, notable projects, seniority, what they want) plus 3-6 searches. \
 2) scan (LinkedIn): mode 'recommended' uses the user's own job preferences; mode 'search' runs keywords. If it says still running, call scan_status. \
-Jobs you found elsewhere: add_jobs, with the description if you have it. \
+Then search the web with your own tools: job boards, national job sites, hiring platforms such as Ashby, Greenhouse and Lever, and company career pages. \
+Open each advert to see that it still takes applications, then save it with add_jobs: link, source and description. Say which sites you checked. \
 3) Repeat next_jobs -> save_scores until nothing is left. Score 0-100 for real fit and odds. Strengths are the hooks that raise the user's odds: \
 kind 'build' = the job wants a tool/product built (suggest a small demo the user could build first), 'domain' = sector experience wanted \
 (e.g. schools, fintech), 'experience' = has done this before, 'skill' = a matching skill to lead with. text = what the job asks (short), \
@@ -376,7 +377,7 @@ fn tools() -> Value {
               "summary": s("Dense profile summary"),
               "searches": { "type": "array", "items": { "type": "object", "required": ["keywords"], "properties": {
                   "name": s("Short label"), "keywords": s("LinkedIn keywords"), "location": s("City/country, optional"), "remote": { "type": "boolean" } } } } } } },
-        { "name": "scan", "description": "Collect jobs from LinkedIn in the user's Chrome. Waits up to ~45 s.",
+        { "name": "scan", "description": "Collect jobs from LinkedIn in the user's Chrome. Waits up to ~45 s. For every other site, search the web yourself and use add_jobs.",
           "annotations": hints(false, false, false, true), "inputSchema": { "type": "object", "properties": {
               "mode": { "type": "string", "enum": ["recommended", "search"] },
               "keywords": s("For mode=search"), "location": s("For mode=search"),

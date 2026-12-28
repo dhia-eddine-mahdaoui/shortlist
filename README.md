@@ -1,8 +1,29 @@
 # Shortlist
 
-A macOS and Windows app that keeps your whole job search in one place, whatever site a job comes from. Save jobs from any page with a Chrome button, track what you sent and when to follow up, and see where answers come from. Your AI assistant (Claude Code, Codex, anything that speaks MCP) can add jobs, score them against your CV and notes, and tell you what will make you stand out.
+**Ask Claude to find new jobs. It checks LinkedIn, job boards and company sites, scores each job against your CV, and tells you which to apply to and what to lead with.**
 
-No API keys, no LinkedIn login inside the app, no AI backend. The assistant you already use does the thinking through MCP.
+<p align="center"><a href="https://github.com/dhia-eddine-mahdaoui/shortlist/releases/download/v0.2.0/shortlist.mp4"><img src="docs/img/demo.webp" width="800" alt="Claude is asked to find new jobs. It scans LinkedIn, searches other job sites, scores ten jobs against the CV, puts the best matches first, says what to lead with, and names the three to apply to. Then Shortlist plans the follow-up."></a></p>
+<p align="center"><sub><b><a href="https://github.com/dhia-eddine-mahdaoui/shortlist/releases/download/v0.2.0/shortlist.mp4">Watch it with sound</a></b> (40 seconds). The person, the companies and the jobs are made up.</sub></p>
+
+Shortlist is a free app for Windows and macOS that keeps your whole job search in one place, whatever site a job comes from. Your AI assistant (Claude Code, Codex, anything that speaks MCP) does the reading and scoring. You decide, and you apply: Shortlist never sends anything for you.
+
+No API keys, no LinkedIn login inside the app, no AI backend. The assistant you already use does the thinking.
+
+**[Download](#install-on-windows)** for Windows · **[Install](#install-on-macos)** on macOS
+
+## What you get
+
+**What to lead with.** Every scored job says why it fits, what to show or mention, and what is missing.
+
+![A job with a match of 91, three points to lead with and one gap](docs/img/match.webp)
+
+**What to do today.** Interviews, follow-ups that are due, jobs closing soon and the best matches you haven't applied to.
+
+![The Today page](docs/img/today.webp)
+
+| Everything you sent | Where answers come from |
+| --- | --- |
+| ![The Applications page](docs/img/applications.webp) | ![The Insights page](docs/img/insights.webp) |
 
 ## Install on macOS
 
@@ -54,7 +75,7 @@ The **Settings** page in the app has the same steps, plus buttons that register 
 ## Use it
 
 1. **Save jobs.** On any job page, click the Shortlist button in Chrome: it reads the title, company, place, salary, closing date and description, and tells you if you already have that job. You can also add one by hand, import a CSV, scan LinkedIn, or let your assistant add what it finds.
-2. **Score them.** Fill in **Profile** (CVs, notes, what you're looking for), then ask your assistant: *“Use Shortlist to score my new jobs.”*
+2. **Let your assistant look.** Fill in **Profile** (CVs, notes, what you're looking for), then ask: *“Use Shortlist to find new jobs for me.”* It scans LinkedIn through your Chrome, searches the rest of the web with its own search, saves what it finds and scores it.
 3. **Apply.** Click *I applied* in Chrome or in the app. Shortlist notes the date, plans a follow-up, and warns you when you've already applied at that company.
 4. **Follow up.** **Today** shows who to write to. *Write* prepares a short message in English or French and opens it in Gmail; you send it.
 5. **Learn.** **Insights** shows how many answers you get by country, site and way of applying.
@@ -109,6 +130,8 @@ npx tauri dev
 ```
 
 `npm test` runs the Rust tests. The UI is plain HTML/CSS/JS in `ui/` (no build step); served on its own (`python -m http.server -d ui`) it uses sample data. The Rust side is in `src-tauri/src/`: `server.rs` (MCP + extension bridge), `store.rs` (jobs and saving), `vault.rs` (reading, writing and backing up the file), `digest.rs` (salary parsing, job briefs), `tools.rs` (finding `claude` on macOS).
+
+**Take the pictures again:** `python docs/demo/shots.py` fills the real interface with the invented jobs in `docs/demo/sample.py`. The video was cut with [Eisencut](https://github.com/dhia-eddine-mahdaoui/eisencut); its narrator is a computer voice.
 
 **Release the Windows app:** build it with `npm run desktop`, not `npx tauri build`, which would leave your user name and folder paths inside the app.
 
